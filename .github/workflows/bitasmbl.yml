@@ -1,10 +1,11 @@
-
 name: Bitasmbl Validation
+
 on:
   push:
     branches:
       - main
       - 'bitasmbl/evaluations/**'
+
 jobs:
   scaffold:
     if: github.event.head_commit.message == 'bitasmbl:init'
@@ -12,12 +13,15 @@ jobs:
     environment: BITASMBL_ENV
     permissions:
       contents: write
+
     steps:
       - uses: actions/checkout@v3
+
       - name: Scaffold Tech
         shell: bash
         run: |
-           npm create vite@latest frontend -- --template react-ts --skip-install
+          dotnet new blazor -n frontend --no-restore
+
       - name: Commit scaffold
         run: |
           git config user.name "${{ github.actor }}"
@@ -30,6 +34,7 @@ jobs:
           else
             echo "No changes to commit"
           fi
+
       - name: Extract metadata from temp.json
         id: meta
         run: |
@@ -40,20 +45,28 @@ jobs:
           echo "project_application_linked_repo_id=$PROJECT_APPLICATION_LINKED_REPO_ID" >> $GITHUB_OUTPUT
           echo "project_application_id=$PROJECT_APPLICATION_ID" >> $GITHUB_OUTPUT
           echo "owner_id=$OWNER_ID" >> $GITHUB_OUTPUT
+
       - name: Send repo set up completion notification
+        env:
+          PROJECT_APPLICATION_LINKED_REPO_ID: ${{ steps.meta.outputs.project_application_linked_repo_id }}
+          PROJECT_APPLICATION_ID: ${{ steps.meta.outputs.project_application_id }}
+          OWNER_ID: ${{ steps.meta.outputs.owner_id }}
         run: |
+          PAYLOAD=$(jq -n \
+            --argjson linkedRepoId "$PROJECT_APPLICATION_LINKED_REPO_ID" \
+            --argjson applicationId "$PROJECT_APPLICATION_ID" \
+            --arg ownerId "$OWNER_ID" \
+            '{
+              projectApplicationLinkedRepoId: $linkedRepoId,
+              projectApplicationId: $applicationId,
+              ownerId: $ownerId
+            }')
+
           RESPONSE=$(curl -s \
             -w "\n%{http_code}" \
-            -X PUT https://5389-176-221-143-53.ngrok-free.app/projects/application-repo-init-complete \
+            -X PUT https://b8bf-176-221-143-53.ngrok-free.app/projects/application-repo-init-complete \
             -H "Content-Type: application/json" \
-            -d @- <<EOF
-          {
-            "projectApplicationLinkedRepoId": ${{ steps.meta.outputs.project_application_linked_repo_id }},
-            "projectApplicationId": ${{ steps.meta.outputs.project_application_id }},
-            "ownerId": "${{ steps.meta.outputs.owner_id }}"
-          }
-          EOF
-          )
+            -d "$PAYLOAD")
 
           STATUS=$(echo "$RESPONSE" | tail -n1)
           BODY=$(echo "$RESPONSE" | sed '$d')
@@ -66,30 +79,38 @@ jobs:
           fi
 
   prepare-project-units-evaluation:
-    # if: github.event.head_commit.message != 'bitasmbl:token-check' && github.event.head_commit.message != 'bitasmbl:remove-token-check'
-    if: github.event.head_commit.message != 'bitasmbl:init'
+    if: github.event.head_commit.message != 'bitasmbl:init' && github.event.head_commit.message != 'bitasmbl:evaluate-project'
     environment: BITASMBL_ENV
     runs-on: ubuntu-latest
+
     steps:
       - uses: actions/checkout@v3
         with:
           fetch-depth: 2
+
       - name: Start project token verification
         run: echo "Running Bitasmbl validation..."
+
       - name: Verify Token Existence
+        env:
+          BITASMBL_TOKEN: ${{ secrets.BITASMBL_TOKEN }}
         run: |
-          if [ -z "${{ secrets.BITASMBL_TOKEN }}" ]; then
+          if [ -z "$BITASMBL_TOKEN" ]; then
             echo "TOKEN IS MISSING"
+            exit 1
           else
             echo "TOKEN IS SET"
           fi
+
       - name: Check token validity
+        env:
+          BITASMBL_TOKEN: ${{ secrets.BITASMBL_TOKEN }}
         run: |
           RESPONSE=$(curl -s \
             -w "\n%{http_code}" \
-            -X POST https://5389-176-221-143-53.ngrok-free.app/users/check-token-validity \
+            -X POST https://b8bf-176-221-143-53.ngrok-free.app/users/check-token-validity \
             -H "Content-Type: application/json" \
-            -H "Authorization: Bearer ${{ secrets.BITASMBL_TOKEN }}"\
+            -H "Authorization: Bearer $BITASMBL_TOKEN"
           )
 
           BODY=$(echo "$RESPONSE" | sed '$d')
@@ -102,68 +123,62 @@ jobs:
             echo "::error::$BODY"
             exit 1
           fi
+
       - name: Extract metadata from bitasmbl.task.json
-        if: github.event.head_commit.message != 'bitasmbl:token-check' && github.event.head_commit.message != 'bitasmbl:remove-token-check' 
+        if: github.event.head_commit.message != 'bitasmbl:token-check' && github.event.head_commit.message != 'bitasmbl:remove-token-check'
         id: meta
         run: |
           PROJECT_APPLICATION_LINKED_REPO_ID=$(jq -r '.projectApplicationLinkedRepoId' bitasmbl.task.json)
           PROJECT_APPLICATION_ID=$(jq -r '.projectApplicationId' bitasmbl.task.json)
-          REQUIREMENT_ID=$(jq -r '.requirementId' bitasmbl.task.json)
+
           BRANCH=$(jq -r '.branch' bitasmbl.task.json)
-          COMMIT_SHA=$(jq -r '.commitSha' bitasmbl.task.json)
-          
-          FILE_ACTIVITY=$(jq -c '.fileActivity' bitasmbl.task.json)
+          FILES=$(jq -c '.files' bitasmbl.task.json)
 
           echo "project_application_linked_repo_id=$PROJECT_APPLICATION_LINKED_REPO_ID" >> $GITHUB_OUTPUT
           echo "project_application_id=$PROJECT_APPLICATION_ID" >> $GITHUB_OUTPUT
-          echo "requirement_id=$REQUIREMENT_ID" >> $GITHUB_OUTPUT
+          # echo "requirement_id=$REQUIREMENT_ID" >> $GITHUB_OUTPUT
           echo "branch=$BRANCH" >> $GITHUB_OUTPUT
-          echo "commit_sha=$COMMIT_SHA" >> $GITHUB_OUTPUT
 
-          echo "file_activity<<EOF" >> $GITHUB_OUTPUT
-          echo "$FILE_ACTIVITY" >> $GITHUB_OUTPUT
+          echo "files<<EOF" >> $GITHUB_OUTPUT
+          echo "$FILES" >> $GITHUB_OUTPUT
           echo "EOF" >> $GITHUB_OUTPUT
+
       - name: Send to backend
-        if: github.event.head_commit.message != 'bitasmbl:token-check' && github.event.head_commit.message != 'bitasmbl:remove-token-check' 
+        if: github.event.head_commit.message != 'bitasmbl:token-check' && github.event.head_commit.message != 'bitasmbl:remove-token-check'
         env:
           PROJECT_APPLICATION_LINKED_REPO_ID: ${{ steps.meta.outputs.project_application_linked_repo_id }}
           PROJECT_APPLICATION_ID: ${{ steps.meta.outputs.project_application_id }}
-          REQUIREMENT_ID: ${{ steps.meta.outputs.requirement_id }}
+          # REQUIREMENT_ID: ${{ steps.meta.outputs.requirement_id }}
           BRANCH: ${{ steps.meta.outputs.branch }}
-          COMMIT_SHA: ${{ steps.meta.outputs.commit_sha }}
-
-          ACTIVITY_META: ${{ steps.meta.outputs.file_activity }}
+          COMMIT_SHA: ${{ github.sha }}
+          FILES: ${{ steps.meta.outputs.files }}
           REPO: ${{ github.repository }}
-          BASE_SHA: ${{ github.event.before }}
           BITASMBL_TOKEN: ${{ secrets.BITASMBL_TOKEN }}
           GITHUB_TOKEN: ${{ github.token }}
+
         run: |
           PAYLOAD=$(jq -n \
             --arg projectApplicationLinkedRepoId "$PROJECT_APPLICATION_LINKED_REPO_ID" \
             --arg projectApplicationId "$PROJECT_APPLICATION_ID" \
-            --arg requirementId "$REQUIREMENT_ID" \
             --arg repo "$REPO" \
             --arg branch "$BRANCH" \
             --arg commitSha "$COMMIT_SHA" \
-            --arg diffs "$(git diff HEAD^ HEAD)" \
-            --arg fileActivity "$ACTIVITY_META" \
+            --arg files "$FILES" \
             --arg githubAccessToken "$GITHUB_TOKEN" \
             '{
               projectApplicationLinkedRepoId: ($projectApplicationLinkedRepoId | tonumber),
               projectApplicationId: ($projectApplicationId | tonumber),
-              requirementId: ($requirementId | tonumber),
               repo: $repo,
               branch: $branch,
               commitSha: $commitSha,
-              diffs: $diffs,
-              fileActivity: ($fileActivity | fromjson),
+              files: ($files | fromjson),
               githubAccessToken: $githubAccessToken
             }'
           )
-          
+
           RESPONSE=$(curl -s \
             -w "\n%{http_code}" \
-            -X POST "https://5389-176-221-143-53.ngrok-free.app/projects/evaluate-project-units" \
+            -X POST "https://b8bf-176-221-143-53.ngrok-free.app/projects/evaluate-project-units-new" \
             -H "Content-Type: application/json" \
             -H "Authorization: Bearer $BITASMBL_TOKEN" \
             -d "$PAYLOAD")
@@ -177,4 +192,108 @@ jobs:
             echo "::error::$BODY"
             exit 1
           fi
-          
+
+  prepare-project-evaluation:
+    if: github.event.head_commit.message == 'bitasmbl:evaluate-project'
+    environment: BITASMBL_ENV
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v3
+        with:
+          fetch-depth: 2
+
+      - name: Start project token verification
+        run: echo "Running Bitasmbl validation..."
+
+      - name: Verify Token Existence
+        env:
+          BITASMBL_TOKEN: ${{ secrets.BITASMBL_TOKEN }}
+        run: |
+          if [ -z "$BITASMBL_TOKEN" ]; then
+            echo "TOKEN IS MISSING"
+            exit 1
+          else
+            echo "TOKEN IS SET"
+          fi
+
+      - name: Check token validity
+        env:
+          BITASMBL_TOKEN: ${{ secrets.BITASMBL_TOKEN }}
+        run: |
+          RESPONSE=$(curl -s \
+            -w "\n%{http_code}" \
+            -X POST https://b8bf-176-221-143-53.ngrok-free.app/users/check-token-validity \
+            -H "Content-Type: application/json" \
+            -H "Authorization: Bearer $BITASMBL_TOKEN"
+          )
+
+          BODY=$(echo "$RESPONSE" | sed '$d')
+          STATUS=$(echo "$RESPONSE" | tail -n1)
+
+          echo "Status: $STATUS"
+          echo "Response: $BODY"
+
+          if [ "$STATUS" -ne 200 ]; then
+            echo "::error::$BODY"
+            exit 1
+          fi
+
+      - name: Extract metadata from bitasmbl.task.json
+        id: meta
+        run: |
+          PROJECT_APPLICATION_LINKED_REPO_ID=$(jq -r '.projectApplicationLinkedRepoId' bitasmbl.task.json)
+          PROJECT_APPLICATION_ID=$(jq -r '.projectApplicationId' bitasmbl.task.json)
+          FILES=$(jq -c '.files' bitasmbl.task.json)
+
+          echo "project_application_linked_repo_id=$PROJECT_APPLICATION_LINKED_REPO_ID" >> $GITHUB_OUTPUT
+          echo "project_application_id=$PROJECT_APPLICATION_ID" >> $GITHUB_OUTPUT
+
+          echo "files<<EOF" >> $GITHUB_OUTPUT
+          echo "$FILES" >> $GITHUB_OUTPUT
+          echo "EOF" >> $GITHUB_OUTPUT
+
+      - name: Send project evaluation to backend
+        env:
+          PROJECT_APPLICATION_LINKED_REPO_ID: ${{ steps.meta.outputs.project_application_linked_repo_id }}
+          PROJECT_APPLICATION_ID: ${{ steps.meta.outputs.project_application_id }}
+          FILES: ${{ steps.meta.outputs.files }}
+          BRANCH: ${{ github.ref_name }}
+          COMMIT_SHA: ${{ github.sha }}
+          BITASMBL_TOKEN: ${{ secrets.BITASMBL_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+
+        run: |
+          PAYLOAD=$(jq -n \
+            --arg projectApplicationLinkedRepoId "$PROJECT_APPLICATION_LINKED_REPO_ID" \
+            --arg projectApplicationId "$PROJECT_APPLICATION_ID" \
+            --arg files "$FILES" \
+            --arg branch "$BRANCH" \
+            --arg commitSha "$COMMIT_SHA" \
+            --arg githubAccessToken "$GITHUB_TOKEN" \
+            '{
+              projectApplicationLinkedRepoId: ($projectApplicationLinkedRepoId | tonumber),
+              projectApplicationId: ($projectApplicationId | tonumber),
+              files: ($files | fromjson),
+              branch: $branch,
+              commitSha: $commitSha,
+              githubAccessToken: $githubAccessToken
+            }'
+          )
+
+          RESPONSE=$(curl -s \
+            -w "\n%{http_code}" \
+            -X POST "https://b8bf-176-221-143-53.ngrok-free.app/projects/evaluate-project-new" \
+            -H "Content-Type: application/json" \
+            -H "Authorization: Bearer $BITASMBL_TOKEN" \
+            -d "$PAYLOAD")
+
+          STATUS=$(echo "$RESPONSE" | tail -n1)
+          BODY=$(echo "$RESPONSE" | sed '$d')
+
+          echo "Response: $BODY"
+
+          if [ "$STATUS" -ne 200 ]; then
+            echo "::error::$BODY"
+            exit 1
+          fi
