@@ -1,0 +1,35 @@
+{
+  "branch": "bitasmbl/evaluations/dd12b0ce-c66e-4c5e-ad87-0661c9731882-30/11/2026-project-evaluation-Bitasmbl_big-baws-react_b88_78_65",
+  "projectApplicationId": 78,
+  "projectApplicationLinkedRepoId": 65,
+  "files": [
+    {
+      "file": "frontend/src/api/someApi.ts",
+      "fileActivity": {
+        "editEvents": 7,
+        "activeDurationSec": 119,
+        "idleBreaks": 2,
+        "editIntervals": {
+          "averageSec": 71757.28571428571,
+          "medianSec": 18,
+          "rapidEdits": 1,
+          "pauses": 2,
+          "longPauses": 2
+        },
+        "diffStats": {
+          "linesAdded": 78,
+          "linesDeleted": 1
+        },
+        "sourceHints": {
+          "possiblePaste": true,
+          "suspiciousJump": true
+        }
+      },
+      "fileData": {
+        "blobSha": "a64ebc4ec77a8f43058c53a9e9facb4671d5aa78",
+        "mode": "100644",
+        "type": "blob"
+      }
+    }
+  ]
+}
